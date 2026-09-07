@@ -198,20 +198,23 @@ fun MoreSettingsScreen(navController: NavHostController) { // 🌟 不再接收�
                     .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.statusBarsPadding().height(16.dp))
+                Spacer(modifier = Modifier.statusBarsPadding().height(8.dp))
 
                 // ================= 1. 顶部标题 =================
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-                    shadowElevation = 8.dp
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.height(52.dp) // 统一高度
                 ) {
-                    Text(
-                        text = "更多设置", fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "更多设置", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
 

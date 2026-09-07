@@ -5,33 +5,73 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.platform.LocalContext
 
-sealed class UIBlock { val blockId: String = UUID.randomUUID().toString() }
-data class UITextBlock(var content: TextFieldValue = TextFieldValue("")) : UIBlock()
-data class UITableBlock(var tableData: TableData = TableData()) : UIBlock()
+// ==========================================
+// 【严重 Bug 修复】：原来的 UIBlock.blockId 定义在类体里、不是主构造函数参数，
+// data class 的 .copy() 根本不会带上它——意味着你每敲一个字触发一次 copy()，
+// blockId 就被重新 UUID.randomUUID() 一次！用它做 key() 的依据，效果等于没有
+// 稳定 id，Compose 每次都判定"这是个新 Block"，直接把整个子树连带光标状态全部
+// 销毁重建。这比完全不加 key() 还糟。
+// 正确做法：id 必须是主构造函数参数（哪怕不传，也要让默认值只在"首次创建"时
+// 求值一次），这样 .copy() 在不显式传 id 时会照抄当前实例的 id，天然稳定。
+// ==========================================
+sealed class UIBlock {
+    abstract val id: String
+}
+data class UITextBlock(
+    var content: TextFieldValue = TextFieldValue(""),
+    override val id: String = UUID.randomUUID().toString()
+) : UIBlock()
+data class UITableBlock(
+    var tableData: TableData = TableData(),
+    override val id: String = UUID.randomUUID().toString()
+) : UIBlock()
 
 // ================= 大厂级不可变数据模型（解决无法输入 Bug 的核心） =================
 data class TableData(
@@ -48,11 +88,11 @@ data class MindMapNode(
     val children: List<MindMapNode> = emptyList()
 )
 data class UIMindMapBlock(
-    // 💡 优化 1：【必须】注入唯一 ID！
-    // 如果没有独立 ID，Compose 列表滑动时会复用组件，导致您的标题张冠李戴，甚至莫名其妙消失！
-    val id: String = java.util.UUID.randomUUID().toString(),
+    // 💡 这个字段现在是 override，对接 UIBlock 的 abstract val id，
+    // 和 UITextBlock / UITableBlock 走同一套稳定 id 机制
+    override val id: String = java.util.UUID.randomUUID().toString(),
 
-    // 💡 优化 2：保持在主构造函数中，确保 .copy() 完美生效
+    // 💡 保持在主构造函数中，确保 .copy() 完美生效
     var title: String = "",
 
     var rootNode: MindMapNode = MindMapNode(text = "中心主题")
@@ -252,11 +292,11 @@ fun InteractiveMindMapBlock(
     onDeleteMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 🌟 1. 声明上下文与主题状态（读取自定义笔记字体颜色）
-    val context = LocalContext.current
+    // 🌟 1. 读取全局设置的自定义笔记字体颜色
+    val context = androidx.compose.ui.platform.LocalContext.current
     val themeManager = remember { ThemeSettingsManager(context) }
     val themeState by themeManager.themeStateFlow.collectAsState(initial = AppThemeState())
-    // 1. 判断当前是否处于深色模式
+    // 1. 判断是否处于深色模式
     val isDarkTheme = when (themeState.themeMode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
@@ -274,94 +314,90 @@ fun InteractiveMindMapBlock(
     // 🌟 2. 声明菜单显示控制状态
     var showMapMenu by remember { mutableStateOf(false) }
 
-    // 升级为 Column 布局，以便将标题输入框渲染在图表正上方
-    Column(
-        modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
-        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
-    ) {
-        // 🌟 1. 读取全局设置的自定义笔记字体颜色
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val themeManager = remember { ThemeSettingsManager(context) }
-        val themeState by themeManager.themeStateFlow.collectAsState(initial = AppThemeState())
-        // 1. 判断是否处于深色模式
-        val isDarkTheme = when (themeState.themeMode) {
-            ThemeMode.LIGHT -> false
-            ThemeMode.DARK -> true
-            ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
-        }
+    // 🌟 核心修复：用最外层的 Column 把原本散落的标题和画布包起来！
+    Column(modifier = modifier.fillMaxWidth()) {
+
+        // 升级为 Column 布局，以便将标题输入框渲染在图表正上方
+        Column(
+            modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+        ) {
+
 
 // 2. 🌟 核心修复：必须加 .toInt()，并判断如果深色模式下是纯黑，就强制转为纯白
-        val parsedColor = androidx.compose.ui.graphics.Color(themeState.noteTextColorHex.toInt())
+            val parsedColor =
+                androidx.compose.ui.graphics.Color(themeState.noteTextColorHex.toInt())
 
-        val customTextColor = if (isDarkTheme && parsedColor == androidx.compose.ui.graphics.Color.Black) {
-            androidx.compose.ui.graphics.Color.White
-        } else {
-            parsedColor
-        }
+            val customTextColor =
+                if (isDarkTheme && parsedColor == androidx.compose.ui.graphics.Color.Black) {
+                    androidx.compose.ui.graphics.Color.White
+                } else {
+                    parsedColor
+                }
 
-        // ==================================================================
-        // 💡 【大厂级状态隔离】：彻底移除动态键，防止中文拼音输入中途被强杀
-        // ==================================================================
-        var titleState by remember {
-            mutableStateOf(
-                androidx.compose.ui.text.input.TextFieldValue(
-                    text = title,
-                    // 初始化时，将光标安全地置于文本最末尾
-                    selection = androidx.compose.ui.text.TextRange(title.length)
+            // ==================================================================
+            // 💡 【大厂级状态隔离】：彻底移除动态键，防止中文拼音输入中途被强杀
+            // ==================================================================
+            var titleState by remember {
+                mutableStateOf(
+                    androidx.compose.ui.text.input.TextFieldValue(
+                        text = title,
+                        // 初始化时，将光标安全地置于文本最末尾
+                        selection = androidx.compose.ui.text.TextRange(title.length)
+                    )
                 )
+            }
+
+            // ==================================================================
+            // 🛡️ 【防崩溃核心修复】：时光机/外部加载时的柔性同步与光标越界保护
+            // ==================================================================
+            LaunchedEffect(title) {
+                if (titleState.text != title) {
+                    // ⚠️ 绝不能只 copy text！必须同步重置光标到新文本末尾，彻底杜绝越界闪退！
+                    titleState = titleState.copy(
+                        text = title,
+                        selection = androidx.compose.ui.text.TextRange(title.length)
+                    )
+                }
+            }
+
+            // ==================================================================
+            // 🎨 【UI 渲染层】：极简拦截，精准派发
+            // ==================================================================
+            androidx.compose.foundation.text.BasicTextField(
+                value = titleState,
+                onValueChange = { newValue ->
+                    titleState = newValue
+                    // 精准拦截：只有真实文本发生改变时，才向外层派发持久化指令，避免光标移动引发无效重组
+                    if (newValue.text != title) {
+                        onTitleChange(newValue.text)
+                    }
+                },
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    color = customTextColor, // 🌟 2. 将思维导图标题修改为自定义笔记字体颜色
+                    fontSize = 15.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                ),
+                decorationBox = { innerTextField ->
+                    androidx.compose.foundation.layout.Box(
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                    ) {
+                        // 当标题为空时，高雅地显示占位符提示，使用 alpha 调节透明度打造悬浮质感
+                        if (titleState.text.isEmpty()) {
+                            androidx.compose.material3.Text(
+                                text = "（ 添加标题 ）",
+                                color = customTextColor.copy(alpha = 0.5f), // 🌟 3. 占位符也同步应用自定义颜色
+                                fontSize = 15.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
             )
         }
-
-        // ==================================================================
-        // 🛡️ 【防崩溃核心修复】：时光机/外部加载时的柔性同步与光标越界保护
-        // ==================================================================
-        LaunchedEffect(title) {
-            if (titleState.text != title) {
-                // ⚠️ 绝不能只 copy text！必须同步重置光标到新文本末尾，彻底杜绝越界闪退！
-                titleState = titleState.copy(
-                    text = title,
-                    selection = androidx.compose.ui.text.TextRange(title.length)
-                )
-            }
-        }
-
-        // ==================================================================
-        // 🎨 【UI 渲染层】：极简拦截，精准派发
-        // ==================================================================
-        androidx.compose.foundation.text.BasicTextField(
-            value = titleState,
-            onValueChange = { newValue ->
-                titleState = newValue
-                // 精准拦截：只有真实文本发生改变时，才向外层派发持久化指令，避免光标移动引发无效重组
-                if (newValue.text != title) {
-                    onTitleChange(newValue.text)
-                }
-            },
-            textStyle = androidx.compose.ui.text.TextStyle(
-                color = customTextColor, // 🌟 2. 将思维导图标题修改为自定义笔记字体颜色
-                fontSize = 15.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            ),
-            decorationBox = { innerTextField ->
-                androidx.compose.foundation.layout.Box(
-                    contentAlignment = androidx.compose.ui.Alignment.Center,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                ) {
-                    // 当标题为空时，高雅地显示占位符提示，使用 alpha 调节透明度打造悬浮质感
-                    if (titleState.text.isEmpty()) {
-                        androidx.compose.material3.Text(
-                            text = "（ 添加标题 ）",
-                            color = customTextColor.copy(alpha = 0.5f), // 🌟 3. 占位符也同步应用自定义颜色
-                            fontSize = 15.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                        )
-                    }
-                    innerTextField()
-                }
-            }
-        )
-    }
 
         // ==========================================
         // 下面紧接着保留您的思维导图 Canvas 画布渲染代码
@@ -372,7 +408,10 @@ fun InteractiveMindMapBlock(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                .background(
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                    RoundedCornerShape(12.dp)
+                )
                 .padding(16.dp)
                 .pointerInput(Unit) {
                     // 点击导图空白处清空选中节点，长按呼出删除整图菜单
@@ -398,7 +437,12 @@ fun InteractiveMindMapBlock(
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("删除整个思维导图", color = MaterialTheme.colorScheme.error) },
+                        text = {
+                            Text(
+                                "删除整个思维导图",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
                         onClick = {
                             showMapMenu = false
                             onDeleteMap()
@@ -408,6 +452,7 @@ fun InteractiveMindMapBlock(
             }
         }
     }
+}
 
 
 

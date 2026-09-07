@@ -271,21 +271,24 @@ fun SettingsScreen(notes: List<Note>, showDate: Boolean, navController: NavHostC
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(innerPadding.calculateTopPadding() + 16.dp))
+            Spacer(modifier = Modifier.height(innerPadding.calculateTopPadding() + 8.dp))
 
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-                shadowElevation = 8.dp
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.height(52.dp)
             ) {
-                Text(
-                    "Settings",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        "Settings",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 32.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(24.dp))
 

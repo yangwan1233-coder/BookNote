@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -32,12 +31,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,8 +60,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -96,7 +94,10 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +117,7 @@ import com.example.booknote.ui.theme.BookNoteTheme
 import dev.shreyaspatil.capturable.controller.rememberCaptureController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.key
 
 // ================== 第二部分：主页代码 ==================
 @Composable
@@ -251,7 +253,7 @@ fun HomeScreen(notes: List<Note>, showDate: Boolean, navController: NavHostContr
             onSearchExpandedChange = { isSearchExpanded = it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp)
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp)
         )
     }
 }
@@ -275,6 +277,9 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var dynamicBottomBarHeight by remember { mutableStateOf(100.dp) }
 
     // 在编辑页面函数顶部获取颜色
 
@@ -335,8 +340,27 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
 // ================= 新增：焦点与键盘控制器 =================
     val titleFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
 
+
+    val keyboardController = LocalSoftwareKeyboardController.current // 你的原代码[cite: 2]
+    val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+// 🌟 大厂级核心修复：拦截息屏闪退 Bug
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                // 当手机准备息屏、退到后台、或者分屏失去焦点时
+                // 抢在系统强制杀掉渲染树之前，主动收起键盘并清空光标焦点
+                keyboardController?.hide()
+                focusManager.clearFocus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 // ==========================================
 // 【大厂级块级状态】：统一管理文本、表格、导图序列
 // ==========================================
@@ -473,8 +497,12 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                 .imePadding() // 👈 绝杀！键盘弹起指令下发给这个容器
         ) {
         Column(
-            modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                //.padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp)
+                //.padding(bottom = dynamicBottomBarHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
         ) {
 
             Spacer(
@@ -501,10 +529,11 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                 value = title,
                 onValueChange = { if (it.length <= 100) title = it },
 
-                placeholder = { Text("输入标题", fontSize = 28.sp, fontWeight = FontWeight.Bold) },
+                placeholder = { Text("此刻开始，便是上坡路", fontSize = 28.sp, fontWeight = FontWeight.Bold,color = customTextColor.copy(alpha = 0.5f)) },
                 textStyle = androidx.compose.ui.text.TextStyle(
-                    fontSize = 26.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
+                    lineHeight = 36.sp,
                     color = customTextColor // 🌟 关键修改：替换 MaterialTheme.colorScheme.onSurface 为自定义字体颜色
                 ),
                 colors = TextFieldDefaults.colors(
@@ -522,210 +551,431 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
             )
 
             // ==========================================
-            // 【核心重构】：大厂级流式区块渲染器 (Block Editor)
-            // ==========================================
+// 【核心重构 v2】：大厂级流式区块渲染器 (Block Editor)
+// —— 修复记录 ——
+// 1. 原来的 forEachIndexed 没有 key()，任何一次 add/removeAt 都会导致后续所有
+//    index 错位；Compose 按“槽位”而不是“数据”复用 remember 状态，于是
+//    BringIntoViewRequester / TextLayoutResult / 焦点回调全部串台，
+//    表现为“光标乱跳”“键盘反复弹出收起”。用 key(block.id) 把状态和数据绑死。
+// 2. 原来 onFocusChanged 里起了一个 delay(350) 的协程，直接引用外层的
+//    `block`——这是 forEachIndexed 这一帧捕获的旧对象。350ms 内只要用户
+//    多敲了一个字，这个协程苏醒时用的还是旧光标位置，把你刚点好的光标
+//    重新顶到错误位置（通常正好卡在工具栏下面）。用 rememberUpdatedState
+//    拿到“活的”最新引用来修。
+// 3. onValueChange 和 onFocusChanged 各自独立 launch 协程去滚动，互相不
+//    认识对方、谁也不取消谁，两个请求前后脚打给 BringIntoViewRequester，
+//    后到的覆盖先到的，出现肉眼可见的“滚动完又跳回去”。合并成同一个
+//    带 Job 去重的入口，新请求进来就取消上一个还没跑完的。
+// ==========================================
             activeBlocks.forEachIndexed { index, block ->
-                when (block) {
-                    is UITextBlock -> {
-                        TextField(
-                            value = block.content,
-                            onValueChange = { newText ->
-                                // 1. 更新当前行的文字内容
-                                activeBlocks[index] = block.copy(content = newText)
+                key(block.id) {
+                    when (block) {
+                        is UITextBlock -> {
+                            val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                            val scope = rememberCoroutineScope()
+                            // 🌟 直通底层文本排版引擎，捕获文字渲染的真实物理数据
+                            var textLayoutResult by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                            // 🌟 去重关键：同一时刻只允许一个"滚动请求"在跑，新的来就取消旧的
+                            var pendingScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                            // 🌟 拿到"活的"block 引用：block 是本次 forEachIndexed 帧里的局部值，
+                            // 延时协程里绝不能直接用它，必须通过 rememberUpdatedState 读最新值
+                            val latestBlock = rememberUpdatedState(block)
 
-                                // 2. 完美保留您的撤销/恢复功能！
-                                // 【修复】：调用统一的快照捕捉逻辑
-                                captureSnapshot()
-                            },
-                            placeholder = {
-                                if (index == 0) Text("开始记录...", fontSize = 16.sp)
-                                else Text(
-                                    "继续输入...",
-                                    fontSize = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                            },
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                fontSize = 18.sp,
-                                lineHeight = 26.sp,
-                                color = customTextColor // 🌟 关键修改：应用自定义笔记字体颜色
-                            ),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                // 第一块文本（正文）默认撑开，后续的文本块仅仅包裹内容，让布局极其紧凑自然
-                                .defaultMinSize(minHeight = if (activeBlocks.size == 1) 400.dp else 40.dp)
-                                .onFocusChanged { focusState ->
-                                    if (focusState.isFocused) {
-                                        // 【极其关键】：实时记住当前光标停留在哪一行！这样插入组件才知道往哪插
-                                        focusedBlockIndex = index
+                            // 【唯一入口】把"当前光标所在行"滚到工具栏上方。
+                            // delayMs = 0：打字 / 手动切光标时立即执行（此时 newText 就是最新值，不需要等）。
+                            // delayMs > 0：刚获得焦点时执行，必须等键盘动画结束后，
+                            //             并且要在协程醒来后才去读 selectionEndProvider()，
+                            //             这样哪怕等待期间用户又打了字，拿到的也是最终光标位置。
+                            fun requestScrollToCursor(delayMs: Long, selectionEndProvider: () -> Int) {
+                                pendingScrollJob?.cancel()
+                                pendingScrollJob = scope.launch {
+                                    if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
+                                    val layout = textLayoutResult ?: return@launch
+                                    val text = latestBlock.value.content.text
+                                    val cursorOffset = selectionEndProvider().coerceIn(0, text.length)
+                                    val line = layout.getLineForOffset(cursorOffset)
+                                    val cursorY = layout.getLineBottom(line)
+                                    val bottomBarPx = with(density) { dynamicBottomBarHeight.toPx() }
+                                    val targetRect = androidx.compose.ui.geometry.Rect(
+                                        left = 0f,
+                                        top = (cursorY - 40f).coerceAtLeast(0f),
+                                        right = 1f,
+                                        bottom = cursorY + bottomBarPx + 100f
+                                    )
+                                    bringIntoViewRequester.bringIntoView(targetRect)
+                                }
+                            }
 
-                                        // 【完美修复隐藏 Bug】：只要点击任何正文开始打字，瞬间隐藏导图悬浮控制台
-                                        selectedMindMapNodeId = null
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = block.content,
+                                onValueChange = { newText ->
+                                    activeBlocks[index] = block.copy(content = newText)
+                                    captureSnapshot()
+
+                                    // 场景 1：打字、换行、或手动点击切换光标位置（selection 变化
+                                    // 也会触发 onValueChange）—— newText 是本次事件真正最新的值
+                                    requestScrollToCursor(delayMs = 0L) { newText.selection.end }
+                                },
+                                onTextLayout = { textLayoutResult = it }, // 👈 每次文字排版，保存底层坐标数据
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    lineHeight = 26.sp,
+                                    color = customTextColor
+                                ),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(customTextColor),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = if (activeBlocks.size == 1) 400.dp else 24.dp)
+                                    .bringIntoViewRequester(bringIntoViewRequester)
+                                    .onFocusChanged { focusState ->
+                                        if (focusState.isFocused) {
+                                            focusedBlockIndex = index
+                                            selectedMindMapNodeId = null
+
+                                            // 场景 2：刚从别的 Block 切过来获得焦点，等系统键盘动画
+                                            // 彻底结束后再校正一次。selectionEndProvider 在协程醒来
+                                            // 后才求值，读的是 latestBlock（永远最新），不会用到过期数据
+                                            requestScrollToCursor(delayMs = 350L) {
+                                                latestBlock.value.content.selection.end
+                                            }
+                                        }
+                                    },
+                                decorationBox = { innerTextField ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp)
+                                    ) {
+                                        // 占位符逻辑
+                                        if (block.content.text.isEmpty()) {
+                                            if (index == 0) {
+                                                Text("落笔即启动，别让想法只停留在脑海里...", fontSize = 16.sp, color = customTextColor.copy(alpha = 0.5f))
+                                            } else {
+                                                Text("即刻出发...", fontSize = 17.sp, color = customTextColor.copy(alpha = 0.5f))
+                                            }
+                                        }
+
+                                        // 真实的输入框
+                                        innerTextField()
+
+                                        // 删除按钮
+                                        if (index > 0 && block.content.text.isEmpty() && focusedBlockIndex == index) {
+                                            IconButton(
+                                                onClick = {
+                                                    keyboardController?.hide()
+                                                    activeBlocks.removeAt(index)
+                                                    focusedBlockIndex = (index - 1).coerceAtLeast(0)
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterEnd)
+                                                    .size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "删除空行",
+                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                        )
-                    }
+                            )
+                        }
 
-                    is UITableBlock -> {
-                        InteractiveTableBlock(
-                            tableData = block.tableData,
-                            onUpdate = { updatedTable ->
-                                activeBlocks[index] = block.copy(tableData = updatedTable)
-                            },
-                            onDelete = {
-                                activeBlocks.removeAt(index)
-                                if (activeBlocks.isEmpty()) {
-                                    activeBlocks.add(UITextBlock())
-                                }
-                                focusedBlockIndex = (index - 1).coerceAtLeast(0)
+                        is UITableBlock -> {
+                            val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                            val scope = rememberCoroutineScope()
+                            var currentHeight by remember { mutableStateOf(0) }
+                            // 🌟 onSizeChanged 在布局收敛前可能连续触发多次，没有去重会排队
+                            // 出好几个 delay(100) 协程，最后谁跑完算谁的，出现滚动抖动
+                            var pendingScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewRequester(bringIntoViewRequester)
+                                    .onSizeChanged { size ->
+                                        val isFirstLayout = currentHeight == 0
+                                        val heightIncreased = size.height > currentHeight
+                                        currentHeight = size.height
+
+                                        // 🌟 精准判断 1：刚插入时（此时焦点可能会自动跳到表格下方的空行 index + 1）
+                                        val isJustInserted = isFirstLayout && (focusedBlockIndex == index || focusedBlockIndex == index + 1)
+                                        // 🌟 精准判断 2：用户正在表格里打字导致表格增高
+                                        val isGrowing = heightIncreased && focusedBlockIndex == index
+
+                                        if (isJustInserted || isGrowing) {
+                                            pendingScrollJob?.cancel()
+                                            pendingScrollJob = scope.launch {
+                                                kotlinx.coroutines.delay(100) // 等待表格排版完成
+                                                val bottomBarPx = with(density) { dynamicBottomBarHeight.toPx() }
+
+                                                // 🌟 核心抬高控制台：200f 是给底部预留的安全高度
+                                                // 确保表格的底边能完全越过软键盘和底部悬浮栏
+                                                val virtualY = size.height.toFloat() + bottomBarPx + 200f
+
+                                                val targetRect = androidx.compose.ui.geometry.Rect(
+                                                    left = 0f,
+                                                    top = virtualY,
+                                                    right = 1f,
+                                                    bottom = virtualY + 1f // 🌟 1像素虚拟坐标，破解系统拦截
+                                                )
+                                                bringIntoViewRequester.bringIntoView(targetRect)
+                                            }
+                                        }
+                                    }
+                                    .onFocusChanged { focusState ->
+                                        if (focusState.hasFocus) {
+                                            focusedBlockIndex = index
+                                            selectedMindMapNodeId = null
+                                            // ❌ 保持点击事件的纯净：这里绝不执行强制滚动代码
+                                        }
+                                    }
+                            ) {
+                                InteractiveTableBlock(
+                                    tableData = block.tableData,
+                                    onUpdate = { updatedTable ->
+                                        activeBlocks[index] = block.copy(tableData = updatedTable)
+                                    },
+                                    onDelete = {
+                                        activeBlocks.removeAt(index)
+                                        if (activeBlocks.isEmpty()) {
+                                            activeBlocks.add(UITextBlock())
+                                        }
+                                        focusedBlockIndex = (index - 1).coerceAtLeast(0)
+                                    }
+                                )
                             }
-                        )
-                    }
+                        }
 
-                    is UIMindMapBlock -> {
-                        InteractiveMindMapBlock(
-                            title = block.title,
-                            rootNode = block.rootNode,
-                            selectedNodeId = selectedMindMapNodeId,
-                            onTitleChange = { newTitle ->
-                                // ✅ 满分操作：使用 copy 产生新对象替换，完美触发 Compose 重组与数据落盘！
-                                activeBlocks[index] = block.copy(title = newTitle)
-                            },
-                            onNodeSelect = { clickedNodeId ->
-                                selectedMindMapNodeId = clickedNodeId
-                                focusedBlockIndex = index
+                        is UIMindMapBlock -> {
+                            val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                            val scope = rememberCoroutineScope()
+                            var currentHeight by remember { mutableStateOf(0) }
+                            // 🌟 同表格块：给滚动请求加去重，避免布局多次回调堆叠出抖动
+                            var pendingScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-                                // 💡 【大厂级体验优化 1】：当选中导图节点准备交互时，智能收起软键盘
-                                // 彻底解决软键盘遮挡宽大思维导图画布的痛点！
-                                keyboardController?.hide()
-                            },
-                            onUpdate = { updatedRoot ->
-                                activeBlocks[index] = block.copy(rootNode = updatedRoot)
-                            },
-                            onDeleteMap = {
-                                activeBlocks.removeAt(index)
-                                selectedMindMapNodeId = null
-                                if (activeBlocks.isEmpty()) {
-                                    activeBlocks.add(UITextBlock())
-                                }
-                                focusedBlockIndex = (index - 1).coerceAtLeast(0)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewRequester(bringIntoViewRequester)
+                                    .onSizeChanged { size ->
+                                        val isFirstLayout = currentHeight == 0
+                                        val heightIncreased = size.height > currentHeight
+                                        currentHeight = size.height
+
+                                        // 🌟 核心破局点：只在“刚插入导图” 或 “加节点导致变高”时，才抬高位置！
+                                        // 这样既解决了遮挡问题，又完美避免了“手动点击某个节点”时的瞎跳Bug
+                                        val isJustInserted = isFirstLayout && selectedMindMapNodeId == block.rootNode.id
+                                        val isGrowing = heightIncreased && selectedMindMapNodeId != null
+
+                                        if (isJustInserted || isGrowing) {
+                                            pendingScrollJob?.cancel()
+                                            pendingScrollJob = scope.launch {
+                                                kotlinx.coroutines.delay(100) // 给系统一点时间渲染导图
+                                                val bottomBarPx = with(density) { dynamicBottomBarHeight.toPx() }
+
+                                                // 🌟 核心抬高控制台：这里的 250f 就是专门为“胶囊菜单”预留的抬升高度！
+                                                // 如果你觉得插入时依然被挡，直接把 250f 改成 350f 或更大！
+                                                val virtualY = size.height.toFloat() + bottomBarPx + 250f
+
+                                                val targetRect = androidx.compose.ui.geometry.Rect(
+                                                    left = 0f,
+                                                    top = virtualY,
+                                                    right = 1f,
+                                                    bottom = virtualY + 1f // 🌟 1像素欺骗大法，突破系统对大尺寸组件的滚动限制
+                                                )
+                                                bringIntoViewRequester.bringIntoView(targetRect)
+                                            }
+                                        }
+                                    }
+                            ) {
+                                InteractiveMindMapBlock(
+                                    title = block.title,
+                                    rootNode = block.rootNode,
+                                    selectedNodeId = selectedMindMapNodeId,
+                                    onTitleChange = { newTitle ->
+                                        activeBlocks[index] = block.copy(title = newTitle)
+                                    },
+                                    onNodeSelect = { clickedNodeId ->
+                                        selectedMindMapNodeId = clickedNodeId
+                                        focusedBlockIndex = index
+
+                                        // 收起键盘，呼出底部的胶囊菜单
+                                        keyboardController?.hide()
+
+                                        // ❌ 保持纯净：这里没有任何 scope.launch 强行滚动代码，点击绝对不会乱跳！
+                                    },
+                                    onUpdate = { updatedRoot ->
+                                        activeBlocks[index] = block.copy(rootNode = updatedRoot)
+                                    },
+                                    onDeleteMap = {
+                                        activeBlocks.removeAt(index)
+                                        selectedMindMapNodeId = null
+                                        if (activeBlocks.isEmpty()) {
+                                            activeBlocks.add(UITextBlock())
+                                        }
+                                        focusedBlockIndex = (index - 1).coerceAtLeast(0)
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
-                }
+                } // 闭合 key(block.id)
             }
 
             // 保留底部安全距离，防止键盘或悬浮栏遮挡最后一行字
-            // 完美适配键盘与悬浮栏的动态安全距离
+            // 🌟 终极修复 3：完全透明的基础垫片，绝不制造任何白色方块 Bug
             Spacer(
                 modifier = Modifier
-                    .windowInsetsPadding(WindowInsets.ime)            // 1. 键盘弹起时，瞬间撑开键盘的真实高度（优先级最高）
-                    .windowInsetsPadding(WindowInsets.navigationBars) // 2. 键盘收起时，兜底避让系统小白条
-                    .height(126.dp)                                    // 3. 完美对齐你悬浮栏底部的 10.dp 视觉留白
+                    .fillMaxWidth()
+                    .height(dynamicBottomBarHeight + 24.dp)                    .background(Color.Transparent)
             )
         }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ){
             Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 // 1. 左侧：原封不动保留你的返回按钮
-                FloatingActionButton(
-                    onClick = { onBack() },
-                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = CircleShape,
-                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
-                    modifier = Modifier.width(58.dp).height(48.dp)
-                ) {
-                    Icon(Icons.Default.ArrowBack, "返回", modifier = Modifier.scale(1.3f))
-                }
-
-                // 2. 右侧：🌟 大厂级联排胶囊按钮 (分享长图 + 保存)
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                    contentColor = MaterialTheme.colorScheme.onPrimary, // 保证里面的图标颜色统一
+                    // 🌟 完全由你掌控的实心背景，搭配 8.dp 阴影绝对不会出白块
+                    color = MaterialTheme.colorScheme.surface,
+                    // 🌟 强制统一下发内部图标的颜色
+                    contentColor = MaterialTheme.colorScheme.primary,
                     shadowElevation = 8.dp,
-                    modifier = Modifier.height(48.dp) // 与左侧返回按钮高度保持绝对一致
+                    modifier = Modifier.size(46.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp) // 给内部图标留出呼吸空间
+                    // 🌟 内部用 IconButton 承接点击事件，它自带完美的圆形涟漪动画
+                    IconButton(
+                        onClick = { onBack() },
+                        modifier = Modifier.fillMaxSize() // 让点击热区完美铺满 48.dp 的圆
                     ) {
-                        // 🌟 按钮 A：分享/导出长图
-                        IconButton(
-                            onClick = {
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                    isExporting = true
-                                    topToastMessage = "正在生成长图..." // 🌟 气泡提示
-                                    showTopToast = true
-
-                                    scope.launch {
-                                        // 🌟 核心修复 2：大厂级智能动态延时算法
-                                        // 基础等待时间 800ms + (每个文字区块 50ms) + (每张图片 300ms)
-                                        val dynamicDelay = 800L + (activeBlocks.size * 50L) + (imagePaths.size * 300L)
-
-                                        // 加入安全锁：最多等 5 秒，防止极端长文让用户误以为死机
-                                        val safeDelay = dynamicDelay.coerceAtMost(5000L)
-
-                                        kotlinx.coroutines.delay(safeDelay)
-                                        captureController.capture()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "导出长图", modifier = Modifier.scale(1.1f))
-                        }
-
-                        // 🌟 极简美学：半透明竖形分割线
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight(0.4f) // 高度只有胶囊的 40%，极其精致
-                                .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.4f))
+                        Icon(
+                            imageVector = Icons.Default.ArrowBack,
+                            contentDescription = "返回",
+                            modifier = Modifier.scale(1.2f)
                         )
+                    }
+                }
+                //标题
+                // 测试
+                Surface(
+                    // 🌟 修复 1：把居中指令移交给 Surface，让整个背景板在顶部居中
+                    modifier = Modifier
+                        //.align(Alignment.Center)
+                        .height(46.dp), // 🌟 强迫症对齐：强制高度为 48.dp，和左右胶囊按钮严丝合缝
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp
+                ) {
+                    // 🌟 修复 2：Surface 内部再套一个小 Box，专门负责把文字绝对居中
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "BookNote",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            // 恢复一点左右的内边距，让文字不要紧贴着背景的圆角边缘
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        )
+                    }
+                }
+                // 测试结束
 
-                        // 🌟 按钮 B：原本的保存逻辑
-                        IconButton(
-                            onClick = { onBack() },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Default.Check, "保存", modifier = Modifier.scale(1.3f))
-                        }
+                // 🌟 按钮 1：分享/导出长图
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+                    // 🌟 强制统一下发内部图标的颜色
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.size(46.dp) // 强制宽高均为 48.dp，形成完美的正圆
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                isExporting = true
+                                topToastMessage = "正在生成长图..."
+                                showTopToast = true
+
+                                scope.launch {
+                                    val dynamicDelay = 800L + (activeBlocks.size * 50L) + (imagePaths.size * 300L)
+                                    val safeDelay = dynamicDelay.coerceAtMost(5000L)
+                                    kotlinx.coroutines.delay(safeDelay)
+                                    captureController.capture()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize() // 让点击热区填满整个 48.dp 的圆
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "导出长图", modifier = Modifier.scale(1.1f))
+                    }
+                }
+
+// 🌟 按钮 2：保存
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+                    // 🌟 强制统一下发内部图标的颜色
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.size(46.dp) // 同样强制宽高均为 48.dp
+                ) {
+                    IconButton(
+                        onClick = { onBack() },
+                        modifier = Modifier.fillMaxSize() // 让点击热区填满整个 48.dp 的圆
+                    ) {
+                        Icon(Icons.Default.Check, "保存", modifier = Modifier.scale(1.3f))
                     }
                 }
             }
 
-        Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            if (showDates) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 12.dp),
-                    horizontalAlignment = Alignment.End
-                ) {
-                    Text(
-                        text = "创建: ${formatTime(currentNote.createdAt, "yyyy-MM-dd HH:mm")}",
-                        fontSize = 12.sp,
-                        color = customTextColor.copy(alpha = 0.8f) // 🌟 关键修改：替换为自定义笔记字体颜色
-                    )
-                    Text(
-                        text = "编辑: ${
-                            formatTime(
-                                System.currentTimeMillis(),
-                                "yyyy-MM-dd HH:mm"
-                            )
-                        }",
-                        fontSize = 12.sp,
-                        color = customTextColor.copy(alpha = 0.8f) // 🌟 关键修改：替换为自定义笔记字体颜色
-                    )
-                }
             }
+
+            Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                if (showDates) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(25.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .height(46.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center // 🌟 直接绝对居中
+                            ) {
+                                // 🌟 绝杀：将两行文字合并为一个 Text，彻底绕开组件间的物理边距
+                                Text(
+                                    text = "创建: ${formatTime(currentNote.createdAt, "yyyy-MM-dd HH:mm")}\n编辑: ${formatTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm")}",
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp, // 🌟 核心控制点：12sp 的字配 16sp 的行高，极其紧凑。如果你还嫌大，改成 14.sp 甚至 12.sp！
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End, // 保证文字内部依然是右对齐
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -733,15 +983,19 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                     .padding(
                         bottom = WindowInsets.navigationBars.asPaddingValues()
                             .calculateBottomPadding() + 10.dp
-                    ),
+                    )
+                .onGloballyPositioned { coordinates ->
+                dynamicBottomBarHeight = with(density) { coordinates.size.height.toDp() }
+            },
                 contentAlignment = Alignment.Center
             ) {
                 // 🌟 修改：通过 modifier 直接锁死高度为 56.dp
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     shadowElevation = 8.dp,
-                    modifier = Modifier.height(56.dp) // 👈 绝杀：锁定与液态导航栏一致的高度
+
+                    modifier = Modifier.height(52.dp) // 👈 绝杀：锁定与液态导航栏一致的高度
                 ) {
                     Row(
                         // 🌟 修改：去掉垂直方向的 padding，让 Row 内部组件自己居中
@@ -1547,19 +1801,24 @@ fun ArchiveScreen(
 
         //BookNoteTheme {
 
-            Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(
-                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp
-                ),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-                shadowElevation = 8.dp
-            ) {
-                Text(
-                    text = "归档箱", fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp)
-                )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                // 1. 先应用 padding（作为外边距），将其推离屏幕顶部
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp)
+                // 2. 然后再设定 Surface 自身的固定高度
+                .height(52.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface, // .copy(alpha = 1f) 一般是多余的，可以去掉
+            shadowElevation = 8.dp
+        ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "归档箱", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 32.dp)
+                    )
+                }
             }
 
     }
@@ -1826,16 +2085,26 @@ fun TrashScreen(
         }
 
         Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 16.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                // 1. 先应用 padding（作为外边距），将其推离屏幕顶部
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp)
+                // 2. 然后再设定 Surface 自身的固定高度
+                .height(52.dp),
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+            color = MaterialTheme.colorScheme.surface, // .copy(alpha = 1f) 一般是多余的，可以去掉
             shadowElevation = 8.dp
         ) {
-            Text(
-                text = "回收站", fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "回收站",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    // 3. 去掉 vertical = 12.dp，利用外层的 Box 自动完美垂直居中
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                )
+            }
         }
     }
 }
