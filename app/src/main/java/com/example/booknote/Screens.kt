@@ -73,6 +73,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -117,7 +118,6 @@ import com.example.booknote.ui.theme.BookNoteTheme
 import dev.shreyaspatil.capturable.controller.rememberCaptureController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.key
 
 // ================== 第二部分：主页代码 ==================
 @Composable
@@ -688,8 +688,6 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                             val bringIntoViewRequester = remember { BringIntoViewRequester() }
                             val scope = rememberCoroutineScope()
                             var currentHeight by remember { mutableStateOf(0) }
-                            // 🌟 onSizeChanged 在布局收敛前可能连续触发多次，没有去重会排队
-                            // 出好几个 delay(100) 协程，最后谁跑完算谁的，出现滚动抖动
                             var pendingScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
                             Box(
@@ -701,26 +699,20 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                                         val heightIncreased = size.height > currentHeight
                                         currentHeight = size.height
 
-                                        // 🌟 精准判断 1：刚插入时（此时焦点可能会自动跳到表格下方的空行 index + 1）
                                         val isJustInserted = isFirstLayout && (focusedBlockIndex == index || focusedBlockIndex == index + 1)
-                                        // 🌟 精准判断 2：用户正在表格里打字导致表格增高
                                         val isGrowing = heightIncreased && focusedBlockIndex == index
 
                                         if (isJustInserted || isGrowing) {
                                             pendingScrollJob?.cancel()
                                             pendingScrollJob = scope.launch {
-                                                kotlinx.coroutines.delay(100) // 等待表格排版完成
+                                                kotlinx.coroutines.delay(100)
                                                 val bottomBarPx = with(density) { dynamicBottomBarHeight.toPx() }
-
-                                                // 🌟 核心抬高控制台：200f 是给底部预留的安全高度
-                                                // 确保表格的底边能完全越过软键盘和底部悬浮栏
                                                 val virtualY = size.height.toFloat() + bottomBarPx + 200f
-
                                                 val targetRect = androidx.compose.ui.geometry.Rect(
                                                     left = 0f,
                                                     top = virtualY,
                                                     right = 1f,
-                                                    bottom = virtualY + 1f // 🌟 1像素虚拟坐标，破解系统拦截
+                                                    bottom = virtualY + 1f
                                                 )
                                                 bringIntoViewRequester.bringIntoView(targetRect)
                                             }
@@ -728,9 +720,13 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                                     }
                                     .onFocusChanged { focusState ->
                                         if (focusState.hasFocus) {
+                                            // 🌟 核心拦截：跨区切换时，绝对不准弹键盘！
+                                            if (focusedBlockIndex != index) {
+                                                keyboardController?.hide()
+                                            }
+
                                             focusedBlockIndex = index
                                             selectedMindMapNodeId = null
-                                            // ❌ 保持点击事件的纯净：这里绝不执行强制滚动代码
                                         }
                                     }
                             ) {
@@ -754,7 +750,6 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                             val bringIntoViewRequester = remember { BringIntoViewRequester() }
                             val scope = rememberCoroutineScope()
                             var currentHeight by remember { mutableStateOf(0) }
-                            // 🌟 同表格块：给滚动请求加去重，避免布局多次回调堆叠出抖动
                             var pendingScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
                             Box(
@@ -766,29 +761,32 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                                         val heightIncreased = size.height > currentHeight
                                         currentHeight = size.height
 
-                                        // 🌟 核心破局点：只在“刚插入导图” 或 “加节点导致变高”时，才抬高位置！
-                                        // 这样既解决了遮挡问题，又完美避免了“手动点击某个节点”时的瞎跳Bug
                                         val isJustInserted = isFirstLayout && selectedMindMapNodeId == block.rootNode.id
                                         val isGrowing = heightIncreased && selectedMindMapNodeId != null
 
                                         if (isJustInserted || isGrowing) {
                                             pendingScrollJob?.cancel()
                                             pendingScrollJob = scope.launch {
-                                                kotlinx.coroutines.delay(100) // 给系统一点时间渲染导图
+                                                kotlinx.coroutines.delay(100)
                                                 val bottomBarPx = with(density) { dynamicBottomBarHeight.toPx() }
-
-                                                // 🌟 核心抬高控制台：这里的 250f 就是专门为“胶囊菜单”预留的抬升高度！
-                                                // 如果你觉得插入时依然被挡，直接把 250f 改成 350f 或更大！
                                                 val virtualY = size.height.toFloat() + bottomBarPx + 250f
-
                                                 val targetRect = androidx.compose.ui.geometry.Rect(
                                                     left = 0f,
                                                     top = virtualY,
                                                     right = 1f,
-                                                    bottom = virtualY + 1f // 🌟 1像素欺骗大法，突破系统对大尺寸组件的滚动限制
+                                                    bottom = virtualY + 1f
                                                 )
                                                 bringIntoViewRequester.bringIntoView(targetRect)
                                             }
+                                        }
+                                    }
+                                    // 🌟 终极拦截 1：外层拦截跨区块点击
+                                    .onFocusChanged { focusState ->
+                                        if (focusState.hasFocus) {
+                                            if (focusedBlockIndex != index) {
+                                                keyboardController?.hide()
+                                            }
+                                            focusedBlockIndex = index
                                         }
                                     }
                             ) {
@@ -803,10 +801,13 @@ fun EditNoteScreen(navController: NavHostController, noteId: String, notes: List
                                         selectedMindMapNodeId = clickedNodeId
                                         focusedBlockIndex = index
 
-                                        // 收起键盘，呼出底部的胶囊菜单
-                                        keyboardController?.hide()
-
-                                        // ❌ 保持纯净：这里没有任何 scope.launch 强行滚动代码，点击绝对不会乱跳！
+                                        // 🌟 终极拦截 2：内部节点切换镇压
+                                        // 必须开启协程，等待 50 毫秒。让系统文本框默认的“弹起键盘”指令先跑完，
+                                        // 然后我们再执行 hide()，实现完美反杀！
+                                        scope.launch {
+                                            kotlinx.coroutines.delay(50)
+                                            keyboardController?.hide()
+                                        }
                                     },
                                     onUpdate = { updatedRoot ->
                                         activeBlocks[index] = block.copy(rootNode = updatedRoot)
